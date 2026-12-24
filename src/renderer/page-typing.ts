@@ -7,6 +7,8 @@ import type { Preview } from "./preview.js";
 
 export interface PageTypingHost {
   source: HTMLTextAreaElement;
+  /** 紙面の表示欄（拡大すると、紙面はこの中で送られる）。 */
+  stage: HTMLElement;
   /** 縦組みか（矢印の向きとカーソルの形が変わる）。 */
   vertical(): boolean;
   setStatus(text: string): void;
@@ -57,6 +59,9 @@ export class PageTyping {
     });
     this.input.addEventListener("focus", () => this.bar.classList.remove("idle"));
     window.addEventListener("resize", () => this.render());
+    // 拡大した紙面を送ったら、カーソルも付いていく。手で送ったときは、カーソルの所へ引き戻さない。
+    host.stage.addEventListener("scroll", () => this.render(), { passive: true });
+    for (const type of ["wheel", "pointerdown"]) host.stage.addEventListener(type, () => (this.following = false), { passive: true });
   }
 
   setActive(on: boolean) {
@@ -79,15 +84,21 @@ export class PageTyping {
     this.input.focus();
   }
 
+  /** 打った・カーソルを動かしたあとは、カーソルが見える所まで紙面を送る。 */
+  private following = false;
+
   /** カーソルを描き直す（ページを描き直したあと・組み直したあと）。 */
   render() {
     if (!this.active || !this.caret) return;
     const page = this.preview.currentPage();
     const c = page ? caretAt(page, this.caret, this.host.vertical()) : undefined;
-    const p = c ? this.preview.toClient(c.x, c.y) : undefined;
+    let p = c ? this.preview.toClient(c.x, c.y) : undefined;
     this.drawn = c;
-    if (!c || !p) {
-      // カーソルの字がこのページにない（組み直しでページが変わる途中など）。
+    if (c && p && this.following && this.preview.reveal(p.x, p.y)) p = this.preview.toClient(c.x, c.y);
+    const box = this.host.stage.getBoundingClientRect();
+    const outside = !!p && (p.x < box.left || p.x > box.right || p.y < box.top || p.y > box.bottom);
+    if (!c || !p || outside) {
+      // カーソルの字がこのページにない（組み直しでページが変わる途中など）か、送って見えない所にある。
       this.bar.hidden = true;
       this.input.style.left = "-1000px";
       this.input.hidden = false;
@@ -132,6 +143,7 @@ export class PageTyping {
     const text = this.input.value;
     this.input.value = "";
     if (!text || !this.caret) return;
+    this.following = true;
     // 入力欄の改行は、原稿の改行として入れる。
     const t = text.replace(/\r\n?/g, "\n");
     this.replace(this.caret, this.caret, t);
@@ -150,6 +162,7 @@ export class PageTyping {
       return;
     }
     if (!caret) return;
+    this.following = true;
     const lines = this.host.source.value.split("\n");
     const vertical = this.host.vertical();
     // 縦組み：上下で字、左右で行。横組み：左右で字、上下で行。
@@ -204,7 +217,7 @@ export class PageTyping {
   /** カーソルを動かしたあと、そのページにいなければ組み直しのときにページを移る（ここでは描き直すだけ）。 */
   private follow() {
     this.render();
-    if (this.bar.hidden) this.onMissing?.();
+    if (!this.drawn) this.onMissing?.();
   }
 
   /** カーソルが今のページにないとき（ページを移るよう本体に頼む）。 */

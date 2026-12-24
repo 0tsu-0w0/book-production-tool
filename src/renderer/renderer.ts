@@ -27,6 +27,7 @@ import type { DrawPage } from "../engine/types.js";
 import { unpackPage, type PackedPage } from "../engine/packed-page.js";
 import { GlyphPaths, type DrawFont } from "./draw.js";
 import type { ExportMessage, ExportRequest } from "./export-worker.js";
+import { PageNav, shownLabel, type PageHeading } from "./page-nav.js";
 import { Preview, type ViewMode } from "./preview.js";
 import { SettingsPanel, type FontOption } from "./settings-panel.js";
 import { TemplateDialog, type TemplateApi } from "./template-dialog.js";
@@ -49,6 +50,8 @@ interface TypesetResult {
   columns: number;
   /** ページごとの名前（前付けを別の番号にするときは i・ii…、本文は 001…）。 */
   pageLabels: string[];
+  /** 本文の見出しと、それがあるページ（0始まり）。 */
+  headings: PageHeading[];
   font: FontChoice;
   fontWarning?: string;
   missingChars: string[];
@@ -178,7 +181,8 @@ const stage = $<HTMLDivElement>("stage");
 
 /** フォントごとの字形の輪郭（キーはフォントのキー）。 */
 const glyphStores = new Map<string, GlyphPaths>();
-const preview = new Preview(stage, $("page-label"), fetchPages);
+const preview = new Preview(stage, fetchPages);
+const pageNav = new PageNav(preview, (text) => setStatus(text));
 const panel = new SettingsPanel($("settings"), onSettingsChanged, onPanelAction);
 const imageManager = new ImageManager({
   changed: () => {
@@ -268,6 +272,7 @@ window.addEventListener("keydown", (e) => {
 // 紙面に直接打って直す（カーソルを置いて打つ）。
 const typing = new PageTyping(preview, {
   source,
+  stage,
   vertical: () => !(settings.layoutMode === "book" && settings.book.writingMode === "horizontal"),
   setStatus: (text) => setStatus(text),
   stopped: () => ($<HTMLInputElement>("page-typing").checked = false),
@@ -374,6 +379,8 @@ function loadDocument(text: string, s: Settings | undefined, path: string | null
   if (images) void imageManager.load(images).then(() => scheduleTypeset(0));
   if (s) settings = normalizeSettings(s);
   filePath = path;
+  // 前の文書で見ていたページではなく、頭から見せる。
+  preview.jumpTo(0);
   panel.render(settings);
   setDirty(isDirty);
   scheduleTypeset(0);
@@ -441,7 +448,9 @@ async function typesetOnce() {
   }
   // 紙面で入力しているときは、カーソルのあるページを見せる。
   if (caret && r.caretPage !== undefined && r.caretPage >= 0) preview.jumpTo(r.caretPage);
+  preview.labels = r.pageLabels.map(shownLabel);
   preview.setDocument(r.version, r.pageCount, drawFonts(r), settings.nombreStart, r.pages.map(unpackPage));
+  pageNav.setDocument(r.pageLabels, r.headings);
   const chars = countChars(source.value);
   counts.textContent =
     `${chars.toLocaleString()}字　${r.pageCount}ページ（最終ページ ${r.lastPageLines}行）` +
@@ -1067,6 +1076,16 @@ async function runCommand(command: string) {
       return setView("spread");
     case "view-grid":
       return setView("grid");
+    case "go-page":
+      return pageNav.focus();
+    case "zoom-in":
+      return pageNav.step(1);
+    case "zoom-out":
+      return pageNav.step(-1);
+    case "zoom-fit":
+      return preview.setZoom("fit");
+    case "zoom-actual":
+      return preview.setZoom(1);
   }
 }
 
@@ -1128,9 +1147,34 @@ stage.addEventListener("keydown", (e) => {
   // 右綴じは左へ、左綴じ（横組み）は右へめくると次のページ。
   const forward = preview.leftBound ? "ArrowRight" : "ArrowLeft";
   const back = preview.leftBound ? "ArrowLeft" : "ArrowRight";
-  if (e.key === forward) preview.next();
-  if (e.key === back) preview.prev();
+  // 紙面が表示欄より大きいときは、矢印は紙面を送るのに使う（ページは PageDown・PageUp で送る）。
+  const wide = stage.scrollWidth > stage.clientWidth;
+  if ((e.key === forward && !wide) || e.key === "PageDown") preview.next();
+  else if ((e.key === back && !wide) || e.key === "PageUp") preview.prev();
+  else if (e.key === "Home") preview.goTo(0);
+  else if (e.key === "End") preview.goTo(Infinity);
+  else return;
+  e.preventDefault();
 });
+// Ctrl＋ホイール（タッチパッドのつまむ動きも）：マウスの下の字を動かさずに拡大・縮小する。描くのは1フレームに1回。
+let wheelZoom: { factor: number; x: number; y: number } | undefined;
+stage.addEventListener(
+  "wheel",
+  (e) => {
+    if (!e.ctrlKey || preview.mode === "grid") return;
+    e.preventDefault();
+    const lines = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 33 : 1;
+    const factor = Math.exp(-Math.max(-100, Math.min(100, e.deltaY * lines)) / 500);
+    if (!wheelZoom)
+      requestAnimationFrame(() => {
+        const w = wheelZoom!;
+        wheelZoom = undefined;
+        preview.setZoom((preview.zoomPercent() / 100) * w.factor, w);
+      });
+    wheelZoom = { factor: (wheelZoom?.factor ?? 1) * factor, x: e.clientX, y: e.clientY };
+  },
+  { passive: false },
+);
 api.onCommand((c) => void runCommand(c));
 // 起動中に、ほかから文書を開くよう頼まれたとき（文書のダブルクリックなど）。
 api.onOpenPath((file) => void (/\.(kolob|kolbook|tgbook)$/i.test(file) ? bookDialog.open(file) : open(file)));

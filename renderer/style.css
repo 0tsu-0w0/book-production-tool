@@ -1,4 +1,6 @@
 :root {
+  /* スクロールバーや選択の一覧など、ブラウザーが描く部品も同じ明るさにする。 */
+  color-scheme: light;
   /* 動きの曲線：出入りは強めの ease-out（入りは速く、終わりは静かに）。 */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --bg: #efece6;
@@ -15,6 +17,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
+    color-scheme: dark;
     --bg: #1c1b19;
     --panel: #252421;
     --ink: #ebe7df;
@@ -99,18 +102,36 @@ textarea#source { resize: none; background: transparent; z-index: 1; }
 textarea#source:focus { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
 .editor-status { padding: 4px 12px; border-top: 1px solid var(--line); color: var(--muted); font-variant-numeric: tabular-nums; }
 
-.preview { display: grid; grid-template-rows: 1fr auto; min-height: 0; }
-.stage { position: relative; overflow: auto; display: flex; align-items: center; justify-content: center; gap: 0; padding: 16px; min-height: 0; }
+.preview { container-type: inline-size; display: grid; grid-template-rows: 1fr auto; min-height: 0; }
+.stage { position: relative; overflow: auto; display: flex; align-items: safe center; justify-content: safe center; gap: 0; padding: 16px; min-height: 0; }
+.stage > canvas, .stage .spread canvas { flex: none; }
 .stage canvas { box-shadow: 0 1px 3px rgba(0,0,0,.18), 0 6px 20px rgba(0,0,0,.08); background: #fff; }
 .stage .spread { display: flex; gap: 0; }
 .stage .spread .blank { background: transparent; box-shadow: none; }
-.stage.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); align-content: start; gap: 14px; }
+.stage.grid { display: block; }
+.grid-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); align-content: start; gap: 14px; }
 .stage.grid figure { margin: 0; cursor: pointer; text-align: center; }
 .stage.grid figure canvas { width: 100%; height: auto; }
-.stage.grid figcaption { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.stage.grid figure[aria-current] canvas { outline: 2px solid var(--accent); }
+.stage.grid figure[aria-current] figcaption { color: var(--ink); font-weight: 600; }
+.stage.grid figcaption { direction: ltr; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .stage.grid figure:hover canvas, .stage.grid figure:focus-visible canvas { outline: 2px solid var(--accent); }
-.pager { display: flex; gap: 12px; align-items: center; justify-content: center; padding: 6px; border-top: 1px solid var(--line); }
-#page-label { min-width: 6em; text-align: center; font-variant-numeric: tabular-nums; }
+/* 左に見出し、真ん中にページ送り、右に倍率。狭ければ折り返す。 */
+.pager { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px 12px; align-items: center; padding: 6px 12px; border-top: 1px solid var(--line); }
+.pager-pages, .pager-number, .pager-zoom { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.pager-pages { grid-column: 2; gap: 10px; }
+.pager-zoom { grid-column: 3; justify-self: end; gap: 4px; }
+#heading-jump { grid-column: 1; grid-row: 1; justify-self: start; width: 100%; max-width: 13em; text-overflow: ellipsis; }
+#page-input { width: 4.4em; text-align: center; font-variant-numeric: tabular-nums; }
+#page-total { color: var(--muted); font-variant-numeric: tabular-nums; }
+#zoom { width: 7.6em; }
+@container (max-width: 600px) {
+  .pager { grid-template-columns: minmax(0, 1fr) auto; }
+  .pager-pages { grid-column: 1 / -1; justify-self: center; }
+  #heading-jump { grid-row: 2; }
+  .pager-zoom { grid-column: 2; grid-row: 2; }
+}
+button:disabled, select:disabled { opacity: .45; cursor: default; }
 
 .settings { overflow: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 4px 0 24px; }
 .settings details { border-bottom: 1px solid var(--line); }
@@ -307,7 +328,7 @@ html.frameless body { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 
 .plate-list { display: flex; flex-direction: column; gap: 2px; }
 .plate-list .plate { display: flex; align-items: center; gap: 6px; margin: 0; }
 .plate-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 2px; border: 1px solid var(--line); }
-#separations[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+#separations[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
 /* 先頭文字スタイルの規則（数と区切りの字は短い欄） */
 .grep-rule .nested-count { width: 4.5em; flex: none; }

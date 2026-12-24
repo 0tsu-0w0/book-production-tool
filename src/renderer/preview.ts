@@ -7,6 +7,16 @@ import { canvasSize, drawPage, type DrawFont } from "./draw.js";
 
 export type ViewMode = "single" | "spread" | "grid";
 
+/** 倍率：fit は紙面の全体が入る大きさ。数は実寸に対する倍率（1 が実寸）。 */
+export type Zoom = "fit" | number;
+
+/** 実寸のときの、1pt の画面の大きさ（CSS の px。96px が 1インチ）。 */
+const ACTUAL = 96 / 72;
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 4;
+/** キャンバスの画素の上限。大きく拡大したときは、これを超えないよう粗く描いて引き延ばす（メモリを使いすぎないように）。 */
+const MAX_PIXELS = 40_000_000;
+
 /** ページを取り寄せる。組み直しで版が変わっていたら null。 */
 export type PageFetcher = (version: number, indices: number[]) => Promise<DrawPage[] | null>;
 
@@ -46,7 +56,7 @@ export class Preview {
   /** 紙面の字をクリック・ダブルクリックしたとき（原稿のその場所を開く。DTP-15）。 */
   onPick?: (item: DrawItem, ev: MouseEvent, double: boolean) => void;
   /** キャンバスごとに、描いたページと縮尺を覚えておく（クリックした字を探すため）。 */
-  private readonly drawn = new WeakMap<HTMLCanvasElement, { page: DrawPage; pxPerPt: number; bleed: number }>();
+  private readonly drawn = new WeakMap<HTMLCanvasElement, { page: DrawPage; cssScale: number; bleed: number }>();
   private version = 0;
   private pageCount = 0;
   private readonly cache = new Map<number, DrawPage>();
@@ -58,10 +68,13 @@ export class Preview {
   private pageSize = { width: 297.64, height: 419.53 };
   private observer: IntersectionObserver | undefined;
   private showSeq = 0;
+  /** 1ページ・見開きの倍率。 */
+  zoom: Zoom = "fit";
+  /** 見せているページ・表示・倍率が変わったとき（下の欄の番号と倍率を直す）。 */
+  onChanged?: () => void;
 
   constructor(
     private readonly stage: HTMLElement,
-    private readonly label: HTMLElement,
     private readonly fetchPages: PageFetcher,
   ) {
     // 表示欄の大きさは、変わったときだけ受け取って覚えておく。描くたびに測ると、そのつどレイアウトをやり直させてしまう。
@@ -100,7 +113,67 @@ export class Preview {
 
   setMode(mode: ViewMode) {
     this.mode = mode;
+    this.toStart = true;
     this.show();
+  }
+
+  /** 今のページ（0始まり）。 */
+  get page(): number {
+    return this.current;
+  }
+
+  /** 見せているページ（見開きなら2つ）。 */
+  shownPages(): number[] {
+    return (this.mode === "spread" ? this.spreadPair() : [this.current]).filter((i) => i >= 0 && i < this.pageCount);
+  }
+
+  /** 今の倍率（実寸を 100 とする）。 */
+  zoomPercent(): number {
+    return (this.scale() / ACTUAL) * 100;
+  }
+
+  /** 倍率を変える。at（画面の座標）を渡すと、そこにある字を動かさずに拡大・縮小する。なければ表示欄の真ん中。 */
+  setZoom(zoom: Zoom, at?: { x: number; y: number }) {
+    if (this.mode === "grid") return;
+    const next = zoom === "fit" ? zoom : Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom));
+    if (next === this.zoom) return;
+    const box = this.stage.getBoundingClientRect();
+    const p = at ?? { x: box.left + this.stage.clientWidth / 2, y: box.top + this.stage.clientHeight / 2 };
+    const paper = this.stage.firstElementChild?.getBoundingClientRect();
+    this.anchor = paper?.width ? { ...p, fx: (p.x - paper.left) / paper.width, fy: (p.y - paper.top) / paper.height } : undefined;
+    this.zoom = next;
+    this.show();
+  }
+
+  /** 拡大・縮小のあとも同じ所に置く点（画面の座標と、紙面の中での割合）。 */
+  private anchor: { x: number; y: number; fx: number; fy: number } | undefined;
+  /** 次に描いたら、読み始めの隅（縦組みは右上、横組みは左上）から見せる。 */
+  private toStart = false;
+
+  /** 描いたあとの表示位置を決める。 */
+  private place() {
+    const paper = this.stage.firstElementChild?.getBoundingClientRect();
+    if (this.anchor && paper) {
+      const { x, y, fx, fy } = this.anchor;
+      this.stage.scrollLeft += paper.left + paper.width * fx - x;
+      this.stage.scrollTop += paper.top + paper.height * fy - y;
+    } else if (this.toStart) {
+      this.stage.scrollTop = 0;
+      this.stage.scrollLeft = this.leftBound ? 0 : this.stage.scrollWidth;
+    }
+    this.anchor = undefined;
+    this.toStart = false;
+  }
+
+  /** 画面の点が表示欄の外にあれば、見える所まで送る（紙面で入力しているときのカーソル）。送ったら true。 */
+  reveal(x: number, y: number): boolean {
+    const box = this.stage.getBoundingClientRect();
+    const margin = 48;
+    const over = (v: number, from: number, to: number) => (v < from + margin ? v - from - margin : v > to - margin ? v - to + margin : 0);
+    const { scrollLeft, scrollTop } = this.stage;
+    this.stage.scrollLeft += over(x, box.left, box.left + this.stage.clientWidth);
+    this.stage.scrollTop += over(y, box.top, box.top + this.stage.clientHeight);
+    return this.stage.scrollLeft !== scrollLeft || this.stage.scrollTop !== scrollTop;
   }
 
   /** 次のページ（縦書きの本では左へめくる）。 */
@@ -113,8 +186,11 @@ export class Preview {
   }
 
   goTo(index: number) {
-    this.current = Math.max(0, Math.min(this.pageCount - 1, index));
-    this.show();
+    const to = Math.max(0, Math.min(this.pageCount - 1, index));
+    if (to !== this.current) this.toStart = true;
+    this.current = to;
+    if (this.mode === "grid") this.markCurrent(true);
+    else this.show();
   }
 
   /** 次に表示するページを決める（描くのは次の setDocument・show のとき）。 */
@@ -133,7 +209,7 @@ export class Preview {
     const d = canvas?.isConnected ? this.drawn.get(canvas) : undefined;
     if (!canvas || !d) return undefined;
     const box = canvas.getBoundingClientRect();
-    const scale = d.pxPerPt / (window.devicePixelRatio || 1);
+    const scale = d.cssScale;
     return { x: box.left + (x + d.bleed) * scale, y: box.top + (y + d.bleed) * scale, pxPerPt: scale };
   }
 
@@ -169,7 +245,7 @@ export class Preview {
     this.stage.classList.toggle("grid", this.mode === "grid");
     if (this.pageCount === 0) {
       this.stage.replaceChildren();
-      this.label.textContent = "– / –";
+      this.onChanged?.();
       return;
     }
     if (this.mode === "grid") {
@@ -181,7 +257,15 @@ export class Preview {
       if (!ok || seq !== this.showSeq) return;
       if (this.mode === "spread") this.showSpread(needed as [number, number]);
       else this.showSingle();
+      this.place();
+      this.onChanged?.();
+      this.onShown?.();
     });
+  }
+
+  /** 今の表示の縮尺（1pt を何 px にするか）。 */
+  private scale(): number {
+    return this.zoom === "fit" ? this.fitScale(this.mode === "spread" ? 2 : 1) : this.zoom * ACTUAL;
   }
 
   private fitScale(pagesAcross: number): number {
@@ -196,16 +280,19 @@ export class Preview {
   private makeCanvas(page: DrawPage, cssScale: number, reuse?: HTMLCanvasElement): HTMLCanvasElement {
     const canvas = reuse ?? this.pickable(document.createElement("canvas"));
     const dpr = window.devicePixelRatio || 1;
-    const opts = { pxPerPt: cssScale * dpr, bleedPt: this.guides ? this.bleedMm * MM_PT : 0, guides: this.guides, images: this.images, ink: this.ink };
+    const bleedPt = this.guides ? this.bleedMm * MM_PT : 0;
+    const css = { width: (page.width + bleedPt * 2) * cssScale, height: (page.height + bleedPt * 2) * cssScale };
+    const coarse = Math.min(1, Math.sqrt(MAX_PIXELS / (css.width * css.height * dpr * dpr)));
+    const opts = { pxPerPt: cssScale * dpr * coarse, bleedPt, guides: this.guides, images: this.images, ink: this.ink };
     const size = canvasSize(page, opts);
     if (canvas.width !== size.width) canvas.width = size.width;
     if (canvas.height !== size.height) canvas.height = size.height;
-    canvas.style.width = `${size.width / dpr}px`;
-    canvas.style.height = `${size.height / dpr}px`;
+    canvas.style.width = `${coarse < 1 ? css.width : size.width / dpr}px`;
+    canvas.style.height = `${coarse < 1 ? css.height : size.height / dpr}px`;
     canvas.setAttribute("role", "img");
     canvas.setAttribute("aria-label", `${this.firstNumber + page.index}ページ`);
     drawPage(canvas.getContext("2d")!, page, this.fonts, opts);
-    this.drawn.set(canvas, { page, pxPerPt: opts.pxPerPt, bleed: opts.bleedPt });
+    this.drawn.set(canvas, { page, cssScale, bleed: bleedPt });
     return canvas;
   }
 
@@ -214,9 +301,8 @@ export class Preview {
     const handler = (double: boolean) => (ev: MouseEvent) => {
       const d = this.drawn.get(canvas);
       if (!d || !this.onPick) return;
-      const dpr = window.devicePixelRatio || 1;
-      const x = (ev.offsetX * dpr) / d.pxPerPt - d.bleed;
-      const y = (ev.offsetY * dpr) / d.pxPerPt - d.bleed;
+      const x = ev.offsetX / d.cssScale - d.bleed;
+      const y = ev.offsetY / d.cssScale - d.bleed;
       const item = pickItem(d.page, x, y);
       if (item) this.onPick(item, ev, double);
     };
@@ -235,7 +321,7 @@ export class Preview {
     const page = this.cache.get(this.current);
     if (!page) return;
     const t = performance.now();
-    const scale = this.fitScale(1);
+    const scale = this.scale();
     const key = this.drawKey(page, scale);
     const drawn = this.singleCanvas && this.drawn.get(this.singleCanvas);
     if (key && drawn && this.singleCanvas!.dataset.drawn === key) {
@@ -248,12 +334,10 @@ export class Preview {
     }
     if (this.stage.firstChild !== this.singleCanvas || this.stage.childNodes.length !== 1) this.stage.replaceChildren(this.singleCanvas!);
     this.lastDrawMs = performance.now() - t;
-    this.label.textContent = `${this.current + 1} / ${this.pageCount}`;
-    this.onShown?.();
   }
 
   private showSpread([rightIndex, leftIndex]: [number, number]) {
-    const scale = this.fitScale(2);
+    const scale = this.scale();
     const box = document.createElement("div");
     box.className = "spread";
     // 右綴じでは見開きの先のページ（偶数）を右に、左綴じでは左に置く。
@@ -270,8 +354,6 @@ export class Preview {
       }
     }
     this.stage.replaceChildren(box);
-    const shown = [rightIndex, leftIndex].filter((x) => x >= 0 && x < this.pageCount).map((x) => x + 1);
-    this.label.textContent = `${shown.join("・")} / ${this.pageCount}`;
   }
 
   /** 画像の中身が変わったときに増やす（描いた絵を使い回さないように）。 */
@@ -291,6 +373,20 @@ export class Preview {
 
   /** 一覧の図（ページの番号で引く）。組み直しても同じページ数なら使い回し、古い縮小図を出したまま描き直す。 */
   private gridFigures: HTMLElement[] = [];
+  /** 一覧の図を並べる箱。右綴じの本は、紙面と同じく右から左へ並べる。 */
+  private readonly gridBox = document.createElement("div");
+  /** 一覧に出すページの番号（紙面のノンブルと同じもの）。 */
+  labels: string[] = [];
+
+  /** 一覧で、今のページに印を付ける。scroll なら見える所まで送る。 */
+  private markCurrent(scroll: boolean) {
+    this.gridBox.querySelector("[aria-current]")?.removeAttribute("aria-current");
+    const fig = this.gridFigures[this.current];
+    fig?.setAttribute("aria-current", "page");
+    if (scroll) fig?.scrollIntoView({ block: "nearest" });
+    this.onChanged?.();
+  }
+
   private gridSeq = 0;
   private gridSize = "";
 
@@ -339,9 +435,9 @@ export class Preview {
     );
 
     const sizeKey = `${this.pageSize.width}x${this.pageSize.height}`;
-    if (this.gridFigures.length === this.pageCount && this.gridSize === sizeKey) {
-      if (this.stage.firstChild !== this.gridFigures[0]) this.stage.replaceChildren(...this.gridFigures);
-    } else {
+    this.gridBox.className = "grid-pages";
+    this.gridBox.dir = this.leftBound ? "ltr" : "rtl";
+    if (this.gridFigures.length !== this.pageCount || this.gridSize !== sizeKey) {
       this.gridFigures = [];
       this.gridSize = sizeKey;
       for (let index = 0; index < this.pageCount; index++) {
@@ -364,14 +460,17 @@ export class Preview {
         });
         this.gridFigures.push(fig);
       }
-      this.stage.replaceChildren(...this.gridFigures);
+      this.gridBox.replaceChildren(...this.gridFigures);
     }
+    const opening = this.stage.firstChild !== this.gridBox;
+    if (opening) this.stage.replaceChildren(this.gridBox);
     this.gridFigures.forEach((fig, index) => {
       const caption = fig.querySelector("figcaption")!;
-      const n = String(this.firstNumber + index);
+      const n = this.labels[index] ?? String(this.firstNumber + index);
       if (caption.textContent !== n) caption.textContent = n;
       this.observer!.observe(fig);
     });
-    this.label.textContent = `全${this.pageCount}ページ`;
+    // 一覧を開いたときは、今のページの所から見せる。
+    this.markCurrent(opening);
   }
 }

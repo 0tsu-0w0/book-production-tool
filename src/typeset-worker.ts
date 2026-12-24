@@ -80,6 +80,7 @@ function handle(req: TypesetRequest): unknown {
         charsPerLine: result.charsPerLine,
         columns: result.columns,
         pageLabels: result.pageLabels,
+        headings: result.headings,
         pages,
         paths,
         caretPage,

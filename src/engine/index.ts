@@ -54,6 +54,8 @@ export interface TypesetResult {
   columns: number;
   /** ページごとの名前（画像のファイル名・書き出す範囲に使う。前付けを別の番号にするときは i・ii…、本文は 001…）。 */
   pageLabels: string[];
+  /** 本文の見出しと、それがあるページ（0始まり）。 */
+  headings: { level: 1 | 2; text: string; page: number }[];
 }
 
 /** 原稿から、描画できる状態のページまでを一度に作る。 */
@@ -287,6 +289,7 @@ export function typesetLazy(text: string, settings: Settings, fontsOrFace: FontT
     charsPerLine: spec.charsPerLine,
     columns: spec.columns,
     pageLabels: layouts.map((p) => pageLabel(p.index, decor)),
+    headings: layouts.flatMap((p) => p.headings.map((h) => ({ level: h.level, text: h.text, page: p.index }))),
   };
 }
 

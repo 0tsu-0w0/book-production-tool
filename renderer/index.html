@@ -67,9 +67,20 @@
     <section class="preview" aria-label="プレビュー">
       <div class="stage" id="stage"></div>
       <nav class="pager" aria-label="ページ送り">
-        <button id="next" title="次のページ（左へ）">◀ 次</button>
-        <span id="page-label">– / –</span>
-        <button id="prev" title="前のページ（右へ）">前 ▶</button>
+        <select id="heading-jump" title="見出しのあるページへ移る" aria-label="見出しへ移動" hidden></select>
+        <div class="pager-pages">
+          <button id="next" title="次のページ（左へ）">◀ 次</button>
+          <span class="pager-number">
+            <input type="text" id="page-input" title="ページの番号（ノンブル）を打って Enter で移る（Ctrl+G）" aria-label="ページの番号" autocomplete="off" disabled>
+            <span id="page-total">/ –</span>
+          </span>
+          <button id="prev" title="前のページ（右へ）">前 ▶</button>
+        </div>
+        <div class="pager-zoom" role="group" aria-label="紙面の大きさ">
+          <button id="zoom-out" title="縮小（Ctrl+-、Ctrl+ホイール）" aria-label="縮小">−</button>
+          <select id="zoom" title="紙面の大きさ（100% が実寸。Ctrl+0 で全体）" aria-label="紙面の大きさ"></select>
+          <button id="zoom-in" title="拡大（Ctrl+＋、Ctrl+ホイール）" aria-label="拡大">＋</button>
+        </div>
       </nav>
     </section>
 
