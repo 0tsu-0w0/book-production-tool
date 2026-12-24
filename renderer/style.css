@@ -69,7 +69,31 @@ button.danger { color: var(--danger); }
 .segmented button[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 label.check { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
 
-main { display: grid; grid-template-columns: minmax(300px, 32%) 1fr 340px; min-height: 0; }
+/* 欄の幅は panes.ts が決める。境目（sash）は幅を取らず、両側の欄に重ねて置く。 */
+main { display: grid; grid-template-columns: var(--editor-w, 32%) 0 minmax(0, 1fr) 0 var(--settings-w, 340px); min-height: 0; }
+main > .editor { grid-column: 1; }
+main > .preview { grid-column: 3; }
+main > .settings { grid-column: 5; }
+.sash { position: relative; z-index: 5; width: 9px; margin-left: -5px; cursor: col-resize; touch-action: none; }
+.sash::after { content: ""; position: absolute; inset: 0 3px; background: var(--accent); opacity: 0; transition: opacity 120ms ease; }
+.sash:hover::after, .sash.dragging::after, .sash:focus-visible::after { opacity: 1; }
+.sash:focus-visible { outline: none; }
+#editor-sash { grid-column: 2; }
+#settings-sash { grid-column: 4; }
+
+/* 押すと下に開くメニュー。 */
+.split { gap: 1px !important; }
+.split button:first-child { border-radius: 4px 0 0 4px; }
+.split button:last-child { border-radius: 0 4px 4px 0; padding-inline: 7px; }
+#settings-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.menu { position: fixed; inset: auto; position-area: bottom span-left; margin: 6px 0 0; padding: 4px; width: 350px; max-height: calc(100vh - 100px); overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 28px rgba(0,0,0,.18); }
+.menu button { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; width: 100%; padding: 6px 10px; border: 0; background: none; text-align: left; white-space: normal; }
+.menu button:hover, .menu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.menu button:focus-visible { outline-offset: -2px; }
+.menu-name { font-weight: 600; }
+.menu-hint { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.menu kbd { color: var(--muted); font: inherit; font-size: 12px; }
+.menu hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--line); }
 
 .editor { display: grid; grid-template-rows: auto auto 1fr auto; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
 /* 検索の欄を閉じても、原稿欄が伸びる行にとどまるよう、行を決めておく。 */

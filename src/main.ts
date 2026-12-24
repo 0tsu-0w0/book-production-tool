@@ -1181,6 +1181,7 @@ function buildMenu() {
         cmd("一覧", "view-grid", "CmdOrCtrl+3"),
         { type: "separator" },
         cmd("ページへ移動…", "go-page", "CmdOrCtrl+G"),
+        cmd("設定欄を出す・たたむ", "toggle-settings", "CmdOrCtrl+,"),
         { type: "separator" },
         cmd("拡大", "zoom-in", "CmdOrCtrl+="),
         cmd("縮小", "zoom-out", "CmdOrCtrl+-"),

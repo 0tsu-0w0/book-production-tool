@@ -31,8 +31,22 @@
     <button type="button" id="separations" title="分版プレビュー：入稿用 PDF で刷る版（C・M・Y・K と特色）を選んで見る。オーバープリントの見え方とインキの量も確かめられる">分版</button>
     <label class="check" title="紙面の字をクリックして、そこに直接打つ（Esc でやめる）"><input type="checkbox" id="page-typing"> 紙面で入力</label>
     <span class="spacer"></span>
-    <button data-command="export-images">画像を書き出す</button>
-    <button data-command="export-pdf" class="primary">PDFを書き出す</button>
+    <div class="group split">
+      <button data-command="export-pdf" class="primary" title="PDF を書き出す（Ctrl+E）">PDFを書き出す</button>
+      <button type="button" id="export-more" class="primary" popovertarget="export-menu" title="ほかの形式で書き出す" aria-label="ほかの形式で書き出す" aria-haspopup="menu" aria-expanded="false">▾</button>
+    </div>
+    <button type="button" id="settings-toggle" title="設定欄を出す・たたむ（Ctrl+,）" aria-pressed="true">設定</button>
+    <div id="export-menu" class="menu" popover role="menu" aria-label="書き出す形式">
+      <button type="button" role="menuitem" data-command="export-pdf"><span class="menu-name">PDF</span><kbd>Ctrl+E</kbd><span class="menu-hint">入稿用・閲覧用。種類は設定欄の「書き出し」で選ぶ</span></button>
+      <button type="button" role="menuitem" data-command="export-images"><span class="menu-name">画像</span><kbd>Ctrl+Shift+E</kbd><span class="menu-hint">1ページずつの PNG・JPEG。SNS やウェブに</span></button>
+      <hr>
+      <button type="button" role="menuitem" data-command="export-epub"><span class="menu-name">EPUB</span><span class="menu-hint">電子書籍。字の大きさを読む人が変えられる</span></button>
+      <button type="button" role="menuitem" data-command="export-html"><span class="menu-name">HTML（1つのファイル）</span><span class="menu-hint">画像も中に入れた、ブラウザーで開けるもの</span></button>
+      <button type="button" role="menuitem" data-command="export-html-chapters"><span class="menu-name">HTML（章ごとのフォルダ）</span><span class="menu-hint">ウェブに置くとき</span></button>
+      <hr>
+      <button type="button" role="menuitem" data-command="export-package"><span class="menu-name">パッケージ</span><span class="menu-hint">文書・画像・書体・入稿用 PDF・指示書を1つのフォルダに</span></button>
+      <button type="button" role="menuitem" data-command="export-idml"><span class="menu-name">IDML</span><span class="menu-hint">InDesign で開くとき</span></button>
+    </div>
   </header>
 
   <main>
@@ -64,6 +78,8 @@
       <div class="editor-status" id="counts">–</div>
     </section>
 
+    <div class="sash" id="editor-sash" role="separator" aria-orientation="vertical" tabindex="0" aria-label="原稿の欄の幅" title="つかんで幅を変える（ダブルクリックで元の幅）"></div>
+
     <section class="preview" aria-label="プレビュー">
       <div class="stage" id="stage"></div>
       <nav class="pager" aria-label="ページ送り">
@@ -83,6 +99,8 @@
         </div>
       </nav>
     </section>
+
+    <div class="sash" id="settings-sash" role="separator" aria-orientation="vertical" tabindex="0" aria-label="設定欄の幅" title="つかんで幅を変える（ダブルクリックで元の幅）"></div>
 
     <aside class="settings" id="settings" aria-label="設定"></aside>
   </main>

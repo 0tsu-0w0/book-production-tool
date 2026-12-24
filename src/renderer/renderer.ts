@@ -27,6 +27,8 @@ import type { DrawPage } from "../engine/types.js";
 import { unpackPage, type PackedPage } from "../engine/packed-page.js";
 import { GlyphPaths, type DrawFont } from "./draw.js";
 import type { ExportMessage, ExportRequest } from "./export-worker.js";
+import { setupMenu } from "./menu-button.js";
+import { Panes } from "./panes.js";
 import { PageNav, shownLabel, type PageHeading } from "./page-nav.js";
 import { Preview, type ViewMode } from "./preview.js";
 import { SettingsPanel, type FontOption } from "./settings-panel.js";
@@ -183,6 +185,8 @@ const stage = $<HTMLDivElement>("stage");
 const glyphStores = new Map<string, GlyphPaths>();
 const preview = new Preview(stage, fetchPages);
 const pageNav = new PageNav(preview, (text) => setStatus(text));
+const panes = new Panes(document.querySelector("main")!, $("editor-sash"), $("settings-sash"), $("settings"), $("settings-toggle"));
+setupMenu($("export-more"), $("export-menu"));
 const panel = new SettingsPanel($("settings"), onSettingsChanged, onPanelAction);
 const imageManager = new ImageManager({
   changed: () => {
@@ -1076,6 +1080,8 @@ async function runCommand(command: string) {
       return setView("spread");
     case "view-grid":
       return setView("grid");
+    case "toggle-settings":
+      return panes.toggleSettings();
     case "go-page":
       return pageNav.focus();
     case "zoom-in":

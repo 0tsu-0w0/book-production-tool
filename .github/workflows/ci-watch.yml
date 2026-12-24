@@ -2,21 +2,25 @@
 #   失敗したら、「CI が失敗しています（名前）」の issue を立てる（開いていれば、そこに書き足す）。
 #   通ったら、その issue に通ったことを書いて閉じる。
 # issue は通知が届くので、CI の結果を見に行かなくても気づける。
+# GitHub のマシンが割り当てられず、手順が1つも動かずに終わったときは、コードのせいではないので、
+# 合わせて3回まで自動でやり直す（リリースの実行も）。手順の途中で失敗したものは、やり直さない。
 name: ci-watch
 
 on:
   workflow_run:
     workflows: [mac, windows]
     types: [completed]
-    branches: [main]
 
 permissions:
   issues: write
+  actions: write
 
 jobs:
   watch:
     runs-on: ubuntu-latest
-    if: github.event.workflow_run.event == 'push'
+    if: >-
+      github.event.workflow_run.event == 'release' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -25,8 +29,26 @@ jobs:
       URL: ${{ github.event.workflow_run.html_url }}
       SHA: ${{ github.event.workflow_run.head_sha }}
       TITLE: ${{ github.event.workflow_run.head_commit.message }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
     steps:
+      - name: マシンが割り当てられずに終わったなら、やり直す
+        id: retry
+        if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+        run: |
+          # 通らなかったジョブが、どれも手順を1つも動かしていないか。
+          idle=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" -q '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length > 0 and all(.[]; (.steps | length) == 0)')
+          echo "手順が動かずに終わった：$idle（$ATTEMPT 回目）"
+          if [ "$idle" = "true" ]; then
+            gh run rerun "$RUN_ID"
+            echo "note=GitHub のマシンが割り当てられず、手順が1つも動かずに終わりました（コードのせいではありません）。自動でやり直しています。" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: 失敗なら issue を立てる・通ったら閉じる
+        # やり直しの手順が失敗しても、issue は立てる。
+        if: ${{ !cancelled() && github.event.workflow_run.event == 'push' }}
+        env:
+          NOTE: ${{ steps.retry.outputs.note }}
         run: |
           label="ci-failure"
           gh label create "$label" --color d73a4a --description "CI が失敗している" 2>/dev/null || true
@@ -37,6 +59,7 @@ jobs:
           subject=$(printf '%s' "$TITLE" | head -n 1)
           if [ "$CONCLUSION" = "failure" ] || [ "$CONCLUSION" = "timed_out" ]; then
             body=$(printf '%s の CI が失敗しました（%s）。\n\n- コミット：%s %s\n- 実行：%s\n\n通ったら、この issue は自動で閉じます。' "$NAME" "$CONCLUSION" "${SHA:0:7}" "$subject" "$URL")
+            if [ -n "$NOTE" ]; then body=$(printf '%s\n\n%s' "$NOTE" "$body"); fi
             if [ -n "$open" ]; then
               gh issue comment "$open" --body "$body"
             else
