@@ -7,6 +7,7 @@ import { DocumentFormatError, FILE_EXTENSION, imageInfos, parseDocument, seriali
 import { compositeFonts, type FontChoice, type Settings } from "./document/settings.js";
 import { BUILTIN_TEMPLATES, LEGACY_TEMPLATE_EXTENSIONS, TEMPLATE_EXTENSION, parseTemplate, serializeTemplate, templateFileName } from "./document/template.js";
 import { glyphPaths, typesetLazy, type ImageInfo } from "./engine/index.js";
+import { RecoveryStore } from "./document/recovery.js";
 import { FontService } from "./fonts/service.js";
 import { indesignFontName } from "./fonts/catalog.js";
 import { glyphVariants } from "./fonts/glyph-variants.js";
@@ -96,7 +97,9 @@ let forceClose = false;
 const TRANSPARENT_WINDOW = process.platform === "win32" || process.platform === "darwin";
 const FRAMELESS = process.platform === "win32";
 
-const recoveryFile = () => path.join(app.getPath("userData"), "recovery.json");
+let recoveryStore: RecoveryStore | undefined;
+/** 作業中の文書の控え（アプリの設定のフォルダ）。 */
+const recovery = () => (recoveryStore ??= new RecoveryStore(app.getPath("userData")));
 
 function updateTitle() {
   const name = currentPath ? path.basename(currentPath) : "無題";
@@ -192,16 +195,9 @@ function requestOpen(file: string) {
 ipcMain.handle("doc:open-path", (_e, file: string) => openSafely(file));
 
 ipcMain.handle("init", () => {
-  let recovery: { doc: KolophonDocument; filePath: string | null; savedAt: string } | undefined;
-  try {
-    const data = JSON.parse(fs.readFileSync(recoveryFile(), "utf8"));
-    recovery = { doc: parseDocument(data.document), filePath: data.filePath ?? null, savedAt: data.savedAt };
-  } catch {
-    recovery = undefined;
-  }
   return {
     sample: SAMPLE_TEXT,
-    recovery: snapshotDir ? undefined : recovery,
+    recovery: snapshotDir ? undefined : recovery().load(),
     // ブックのファイルなら、ブックの画面で開く。
     opened: startupDoc && !isBookFile(startupDoc) ? openSafely(startupDoc) : undefined,
     book: startupDoc && isBookFile(startupDoc) ? startupDoc : undefined,
@@ -433,15 +429,10 @@ ipcMain.handle("doc:state", (_e, isDirty: boolean, filePath: string | null) => {
   updateTitle();
 });
 
-ipcMain.handle("recovery:save", (_e, doc: KolophonDocument, filePath: string | null) => {
-  const data = { document: serializeDocument(doc), filePath, savedAt: new Date().toISOString() };
-  fs.mkdirSync(path.dirname(recoveryFile()), { recursive: true });
-  fs.writeFileSync(recoveryFile(), JSON.stringify(data), "utf8");
-});
+// 画像の中身は、変わったときだけ画面から受け取る（false を返したら、画面が中身を付けて渡し直す）。
+ipcMain.handle("recovery:save", (_e, doc: KolophonDocument, filePath: string | null, imageSet: string, imageData?: string[]) => recovery().save(doc, filePath, imageSet, imageData));
 
-ipcMain.handle("recovery:clear", () => {
-  fs.rmSync(recoveryFile(), { force: true });
-});
+ipcMain.handle("recovery:clear", () => recovery().clear());
 
 // ---- テンプレート（DTP-17）。自分のテンプレートは、ユーザーデータの templates フォルダに1つずつファイルで置く。 ----
 
@@ -1273,7 +1264,7 @@ app.whenReady().then(() => {
     });
     if (choice === 0) send("command", "save-and-close");
     else if (choice === 1) {
-      fs.rmSync(recoveryFile(), { force: true });
+      recovery().clear();
       forceClose = true;
       win!.close();
     }

@@ -1,3 +1,4 @@
+import { fromBase64 } from "./base64.js";
 import type { KolophonDocument } from "../document/document.js";
 import type { Appearance, WindowGeometry } from "../appearance.js";
 import { Backdrop, BackgroundDialog } from "./background.js";
@@ -94,7 +95,7 @@ interface Api extends TemplateApi {
   onOpenPath(fn: (file: string) => void): void;
   saveDocument(doc: KolophonDocument, filePath: string | null, saveAs: boolean): Promise<string | undefined>;
   setDocumentState(dirty: boolean, filePath: string | null): Promise<void>;
-  saveRecovery(doc: KolophonDocument, filePath: string | null): Promise<void>;
+  saveRecovery(doc: KolophonDocument, filePath: string | null, imageSet: string, imageData?: string[]): Promise<boolean>;
   clearRecovery(): Promise<void>;
   exportPdf(text: string, settings: Settings, baseName: string, images: DocImage[]): Promise<PdfResult>;
   exportEpub(text: string, settings: Settings, baseName: string, images: DocImage[]): Promise<EpubResult>;
@@ -337,11 +338,33 @@ function setDirty(value: boolean) {
 }
 
 let recoveryTimer: number | undefined;
+/** 控えに書いた画像の中身と、その印。中身が変わったときだけ本体に渡す（写真の多い本で、打つたびに何十 MB も渡さないように）。 */
+let recoveryImages: { data: string[]; set: string } = { data: [], set: "" };
+
+async function saveRecovery() {
+  const images = imageManager.images;
+  const data = images.map((i) => i.data);
+  const same = data.length === recoveryImages.data.length && data.every((d, i) => d === recoveryImages.data[i]);
+  if (!same) recoveryImages = { data, set: crypto.randomUUID() };
+  const { set } = recoveryImages;
+  const doc = { ...currentDocument(), images: images.map((i) => ({ ...i, data: "" })) };
+  if (!(await api.saveRecovery(doc, filePath, set, same ? undefined : data))) await api.saveRecovery(doc, filePath, set, data);
+}
+
+/** 控えを消す。打ったあとの控えの待ちも取りやめる（保存したあとで控えが作り直され、次の起動で復元を聞かれないように）。 */
+function clearRecovery() {
+  clearTimeout(recoveryTimer);
+  return api.clearRecovery();
+}
+
+/** 変更のたびに増やす（保存している間に打った字を、保存済みと間違えないため）。 */
+let revision = 0;
 function markChanged() {
+  revision++;
   if (!dirty) setDirty(true);
   // 数秒ごとに作業中の内容を控えておき、異常終了しても次の起動で戻せるようにする（NF-07）。
   clearTimeout(recoveryTimer);
-  recoveryTimer = window.setTimeout(() => void api.saveRecovery(currentDocument(), filePath), 2000);
+  recoveryTimer = window.setTimeout(() => void saveRecovery(), 2000);
   scheduleTypeset();
 }
 
@@ -650,11 +673,13 @@ function confirmDiscard(): boolean {
 }
 
 async function save(saveAs = false): Promise<boolean> {
+  const at = revision;
   const saved = await api.saveDocument(currentDocument(), filePath, saveAs);
   if (!saved) return false;
   filePath = saved;
-  setDirty(false);
-  await api.clearRecovery();
+  // 保存している間に打った字は、まだ保存していない。
+  setDirty(revision !== at);
+  if (!dirty) await clearRecovery();
   setStatus(`保存しました：${saved}`);
   return true;
 }
@@ -667,6 +692,8 @@ async function open(file?: string) {
     alert(opened.error);
     return;
   }
+  // 破棄すると答えた変更は、控えも消す（次の起動で復元を聞かれないように）。
+  if (dirty) void clearRecovery();
   loadOpened(opened);
   if (opened.imported) {
     // IDML：読み込めなかったものがあれば知らせる。
@@ -701,7 +728,7 @@ async function newDocument() {
 
 function startDocument(from: Settings) {
   loadDocument("", structuredClone(from), null, false, []);
-  void api.clearRecovery();
+  void clearRecovery();
 }
 
 const templates = new TemplateDialog(api, {
@@ -968,7 +995,7 @@ function exportImages() {
           resolve();
         }
       };
-      const images = imageManager.images.map((i) => ({ name: i.name, mime: i.mime, bytes: Uint8Array.from(atob(i.data), (c) => c.charCodeAt(0)).buffer }));
+      const images = imageManager.images.map((i) => ({ name: i.name, mime: i.mime, bytes: fromBase64(i.data).buffer }));
       const credit = settings.image.credit.trim() ? { text: settings.image.credit.trim(), color: settings.textColor } : undefined;
       const req: ExportRequest = { pages, fonts, dpi, format, jpegQuality, gray: settings.output.color === "gray", names, images, credit };
       worker.postMessage(req);
@@ -1155,7 +1182,7 @@ if (init.opened && !("error" in init.opened)) {
 ) {
   loadDocument(init.recovery.doc.text, init.recovery.doc.settings, init.recovery.filePath, true, init.recovery.doc.images);
 } else {
-  if (init.recovery) void api.clearRecovery();
+  if (init.recovery) void clearRecovery();
   loadDocument(init.sample, undefined, null);
 }
 

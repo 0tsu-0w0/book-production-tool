@@ -2,6 +2,7 @@ import { INVALID_IMAGE_NAME, type DocImage, type ImageLink } from "../document/d
 import type { LinkStatus } from "../document/image-link.js";
 import { linkFindings } from "../document/link-findings.js";
 import type { Finding } from "../output/preflight.js";
+import { fromBase64, toBase64 } from "./base64.js";
 
 /** 画面に描く画像の長い辺の画素の上限。画像の書き出しと PDF は元の画像から作るので、画面用だけ縮めて持つ（#18）。 */
 const SCREEN_MAX_PX = 2400;
@@ -63,9 +64,11 @@ export class ImageManager {
     // 一度に読むのは4枚まで（写真の多い本で、全部を同時に読むとメモリが一時に膨らむため。#18）。
     let next = 0;
     const worker = async () => {
-      while (next < images.length) await this.decode(images[next++]);
+      // 読んでいる間に別の文書を開いたら、やめる（前の文書の画像を混ぜない）。
+      while (next < images.length && this.images === images) await this.decode(images[next++], images);
     };
     await Promise.all(Array.from({ length: Math.min(4, images.length) }, worker));
+    if (this.images !== images) return;
     this.render();
     // 開いたときに、元のファイルが変わっていないかを調べて知らせる。
     await this.checkLinks(true);
@@ -130,7 +133,7 @@ export class ImageManager {
     }
     let bitmap: ImageBitmap;
     try {
-      const bytes = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
+      const bytes = fromBase64(r.data);
       bitmap = await createImageBitmap(new Blob([bytes], { type: r.mime }));
     } catch {
       if (!quiet) alert(`「${r.link.path}」を画像として読めませんでした。`);
@@ -169,14 +172,16 @@ export class ImageManager {
     this.h.changed();
   }
 
-  private async decode(img: DocImage) {
+  private async decode(img: DocImage, images: DocImage[]) {
     try {
-      const bytes = Uint8Array.from(atob(img.data), (c) => c.charCodeAt(0));
+      const bytes = fromBase64(img.data);
       // 文書の画像は大きさが分かっているので、はじめから画面用の大きさで読む（元の大きさで読んでから縮めるより、メモリが少ない）。
       const f = Math.min(1, SCREEN_MAX_PX / Math.max(img.width, img.height, 1));
       const blob = new Blob([bytes], { type: img.mime });
       const bitmap = f < 1 ? await createImageBitmap(blob, { resizeWidth: Math.round(img.width * f), resizeHeight: Math.round(img.height * f), resizeQuality: "high" }) : await createImageBitmap(blob);
-      this.bitmaps.set(img.name, await forScreen(bitmap));
+      const screen = await forScreen(bitmap);
+      if (this.images !== images) return screen.close();
+      this.bitmaps.set(img.name, screen);
     } catch {
       // 壊れた画像は描かない（枠と×印になる）。
     }
@@ -409,8 +414,3 @@ export class ImageManager {
   }
 }
 
-function toBase64(bytes: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}

@@ -848,6 +848,7 @@ export class SettingsPanel {
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = field.label;
+        if (when) this.refreshers.push(() => (button.hidden = !when(this.settings)));
         button.addEventListener("click", () => {
           if (field.action === "kinsoku-strong" || field.action === "kinsoku-weak") {
             this.settings.kinsokuCustom = { ...KINSOKU_PRESETS[field.action === "kinsoku-strong" ? "strong" : "weak"] };
